@@ -1,16 +1,19 @@
 import os
-import urllib.request
+import cairosvg
 
-PIECE_DIR = "cburnett"
-os.makedirs(PIECE_DIR, exist_ok=True)
+# Path to your cburnett directory
+input_dir = "cburnett"
+output_dir = "cburnett_png"
 
-pieces = ["wp", "wn", "wb", "wr", "wq", "wk",
-          "bp", "bn", "bb", "br", "bq", "bk"]
+# Create output directory if it doesn't exist
+os.makedirs(output_dir, exist_ok=True)
 
-for p in pieces:
-    url = f"https://raw.githubusercontent.com/lichess-org/lila/master/public/piece/cburnett/{p}.png"
-    path = os.path.join(PIECE_DIR, f"{p}.png")
-    urllib.request.urlretrieve(url, path)
-    print(f"Downloaded {path}")
+# Convert all SVG files to PNG
+for filename in os.listdir(input_dir):
+    if filename.lower().endswith(".svg"):
+        svg_path = os.path.join(input_dir, filename)
+        png_path = os.path.join(output_dir, filename.replace(".svg", ".png"))
+        cairosvg.svg2png(url=svg_path, write_to=png_path)
+        print(f"Converted {filename} → {png_path}")
 
-print("All pieces downloaded!")
+print("All SVGs converted to PNG!")

@@ -1,81 +1,179 @@
-import pygame
+import csv
+import random
 import chess
-
-# -------- CONFIG --------
-FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
-UPCOMING_MOVES = ["Bb5", "a6", "Ba4", "Nf6"]
-MOVE_DELAY = 500  # milliseconds
-PIECE_DIR = "cburnett"  # must contain wp.png, bp.png, etc.
-SIZE = 640
-# ------------------------
-
-pygame.init()
-SQ = SIZE // 8
-screen = pygame.display.set_mode((SIZE, SIZE))
-pygame.display.set_caption("Chess Playback")
-clock = pygame.time.Clock()
-
-LIGHT = (240, 217, 181)
-DARK = (181, 136, 99)
-
-board = chess.Board(FEN)
-
-# load pieces
-# load pieces (proportional scaling)
-def load_piece(path, SQ):
-    img = pygame.image.load(path)
-    # scale while maintaining aspect ratio
-    w, h = img.get_size()
-    factor = SQ / max(w, h)
-    new_size = (int(w*factor), int(h*factor))
-    img = pygame.transform.smoothscale(img, new_size)
-    return img
-
-pieces = {}
-for color in ["w", "b"]:
-    for p in ["p", "n", "b", "r", "q", "k"]:
-        img_path = f"{PIECE_DIR}/{color}{p}.svg"
-        pieces[color + p] = load_piece(img_path, SQ)  # << use the new function
-
-def draw_board():
-    for r in range(8):
-        for f in range(8):
-            color = LIGHT if (r + f) % 2 == 0 else DARK
-            pygame.draw.rect(screen, color, (f*SQ, r*SQ, SQ, SQ))
+import pygame
+import time
+import io
+import cairosvg
+import os
 
 
+class ChessPuzzlePlayer:
+    def __init__(self, csv_file, piece_folder="cburnett", sample_size=5, square_size=60):
+        self.csv_file = csv_file
+        self.piece_folder = piece_folder
+        self.sample_size = sample_size
+        self.square_size = square_size
 
-def draw_pieces():
-    for square in chess.SQUARES:
-        piece = board.piece_at(square)
-        if piece:
-            col = "w" if piece.color == chess.WHITE else "b"
-            key = col + piece.symbol().lower()
-            f = chess.square_file(square)
-            r = 7 - chess.square_rank(square)
-            screen.blit(pieces[key], (f*SQ, r*SQ))
+        self.light = (240, 217, 181)
+        self.dark = (181, 136, 99)
 
-def redraw():
-    draw_board()
-    draw_pieces()
-    pygame.display.flip()
+        self.puzzles = self.load_random_puzzles()
 
-# --------- Timer-based move playback ---------
-MOVE_EVENT = pygame.USEREVENT + 1
-pygame.time.set_timer(MOVE_EVENT, MOVE_DELAY)
-move_index = 0
+        pygame.init()
+        self.screen = pygame.display.set_mode((8 * square_size, 8 * square_size))
+        pygame.display.set_caption("Chess Puzzle Player")
+        self.font = pygame.font.SysFont(None, 24)
+        self.clock = pygame.time.Clock()
 
-running = True
-while running:
-    for event in pygame.event.get():
-        if event.type == pygame.QUIT:
-            running = False
-        elif event.type == MOVE_EVENT:
-            if move_index < len(UPCOMING_MOVES):
-                move = board.parse_san(UPCOMING_MOVES[move_index])
-                board.push(move)
-                move_index += 1
-    redraw()
-    clock.tick(60)  # keeps 60 FPS
+        self.pieces = self.load_pieces()
 
-pygame.quit()
+    # ---------- PIECES ----------
+    def load_pieces(self):
+        pieces = {}
+        mapping = {
+            "P": "wp", "N": "wn", "B": "wb", "R": "wr", "Q": "wq", "K": "wk",
+            "p": "bp", "n": "bn", "b": "bb", "r": "br", "q": "bq", "k": "bk"
+        }
+        for sym, name in mapping.items():
+            path = os.path.join(self.piece_folder, name + ".svg")
+            png = cairosvg.svg2png(url=path,
+                                   output_width=self.square_size,
+                                   output_height=self.square_size)
+            pieces[sym] = pygame.image.load(io.BytesIO(png)).convert_alpha()
+        return pieces
+
+    # ---------- DRAW ----------
+    def draw_board(self, board, flip):
+        for rank in range(8):
+            for file in range(8):
+                color = self.light if (rank + file) % 2 == 0 else self.dark
+                rect = pygame.Rect(
+                    file * self.square_size,
+                    rank * self.square_size,
+                    self.square_size,
+                    self.square_size
+                )
+                pygame.draw.rect(self.screen, color, rect)
+
+                sq_file = 7 - file if flip else file
+                sq_rank = rank if flip else 7 - rank
+                square = chess.square(sq_file, sq_rank)
+
+                piece = board.piece_at(square)
+                if piece:
+                    self.screen.blit(self.pieces[piece.symbol()], rect.topleft)
+
+        pygame.display.flip()
+
+    # ---------- BUTTON ----------
+    def wait_for_click(self):
+        btn = pygame.Rect(0, 0, 200, 50)
+        btn.center = (4 * self.square_size, 4 * self.square_size)
+
+        while True:
+            pygame.draw.rect(self.screen, (60, 140, 60), btn)
+            txt = self.font.render("Start Puzzle", True, (255, 255, 255))
+            self.screen.blit(txt, (btn.x + 35, btn.y + 15))
+            pygame.display.flip()
+
+            for event in pygame.event.get():
+                if event.type == pygame.QUIT:
+                    pygame.quit()
+                    exit()
+                if event.type == pygame.MOUSEBUTTONDOWN and btn.collidepoint(event.pos):
+                    return
+
+            self.clock.tick(30)
+
+    # ---------- PUZZLE FILTER ----------
+    def load_random_puzzles(self):
+        reservoir = []
+        seen = 0
+
+        with open(self.csv_file, newline="", encoding="utf-8") as f:
+            reader = csv.reader(f)
+            for row in reader:
+                try:
+                    rating = int(row[3])
+                    themes = row[7].split("_")
+                    if not (2400 <= rating <= 2800 and any("mateIn" in t for t in themes)):
+                        continue
+
+                    board = chess.Board(row[1])
+                    moves = row[2].split()
+
+                    first_move = board.parse_san(moves[0])
+                    first_piece = board.piece_at(first_move.from_square)
+                    first_color = not first_piece.color
+
+                    rook = bishop = king = False
+                    just_rook_and_bishop = True
+                    board.push(first_move)
+
+                    for mv in moves[1:]:
+                        move = board.parse_san(mv)
+                        piece = board.piece_at(move.from_square)
+                        if piece and piece.color == first_color:
+                            if piece.piece_type == chess.ROOK:
+                                rook = True
+                            elif piece.piece_type == chess.BISHOP:
+                                bishop = True
+                            elif piece.piece_type == chess.KING:
+                                king = True
+                            else:
+                                just_rook_and_bishop = False
+                        board.push(move)
+
+                    if rook and bishop and just_rook_and_bishop:
+                        seen += 1
+                        if len(reservoir) < self.sample_size:
+                            reservoir.append(row)
+                        else:
+                            i = random.randint(0, seen - 1)
+                            if i < self.sample_size:
+                                reservoir[i] = row
+
+                except Exception:
+                    continue
+
+        return reservoir
+
+    # ---------- PLAY ----------
+    def play(self):
+        for puzzle in self.puzzles:
+            print(puzzle[0])
+            board = chess.Board(puzzle[1])
+            moves = puzzle[2].split()
+            # apply first move → starting position
+            board.push(board.parse_san(moves[0]))
+            puzzle_moves = moves[1:]
+
+            flip = board.turn == chess.BLACK
+            self.draw_board(board, flip)
+            self.wait_for_click()
+
+            for mv in puzzle_moves:
+
+                piece = board.piece_at(board.parse_san(mv).from_square)
+                COLOR = {chess.WHITE: "White", chess.BLACK: "Black"}
+                PIECE = {
+                    chess.PAWN: "Pawn",
+                    chess.KNIGHT: "Knight",
+                    chess.BISHOP: "Bishop",
+                    chess.ROOK: "Rook",
+                    chess.QUEEN: "Queen",
+                    chess.KING: "King",
+                }
+                print(f"{COLOR[piece.color]} {PIECE[piece.piece_type]}")
+
+                board.push(board.parse_san(mv))
+                self.draw_board(board, flip)
+                time.sleep(1.3)
+
+        pygame.quit()
+
+
+# ---------- RUN ----------
+if __name__ == "__main__":
+    ChessPuzzlePlayer("puzzles.csv").play()
