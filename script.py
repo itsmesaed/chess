@@ -7,6 +7,8 @@ import io
 import cairosvg
 import os
 
+from chess import QUEEN, KNIGHT
+
 
 class ChessPuzzlePlayer:
     def __init__(self, csv_file, piece_folder="cburnett", sample_size=5, square_size=60):
@@ -107,25 +109,33 @@ class ChessPuzzlePlayer:
                     first_piece = board.piece_at(first_move.from_square)
                     first_color = not first_piece.color
 
-                    rook = bishop = king = False
+                    rook = bishop = False
+                    rook_origins = set()
+                    second_rook = False
                     just_rook_and_bishop = True
                     board.push(first_move)
 
                     for mv in moves[1:]:
                         move = board.parse_san(mv)
                         piece = board.piece_at(move.from_square)
+
                         if piece and piece.color == first_color:
                             if piece.piece_type == chess.ROOK:
                                 rook = True
+                                if rook_origins:
+                                    if move.from_square not in rook_origins:
+                                        second_rook = True
+                                    else:
+                                        rook_origins.remove(move.from_square)
+                                rook_origins.add(move.to_square)
                             elif piece.piece_type == chess.BISHOP:
                                 bishop = True
-                            elif piece.piece_type == chess.KING:
-                                king = True
-                            else:
+                            elif piece.piece_type == QUEEN or piece.piece_type == KNIGHT:
                                 just_rook_and_bishop = False
                         board.push(move)
 
-                    if rook and bishop and just_rook_and_bishop:
+
+                    if rook and second_rook and bishop and just_rook_and_bishop :
                         seen += 1
                         if len(reservoir) < self.sample_size:
                             reservoir.append(row)
